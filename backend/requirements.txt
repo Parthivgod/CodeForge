@@ -16,5 +16,5 @@ openai
 GitPython
 scikit-learn
 langsmith
-# GNN dependencies (CPU-only PyTorch — no GPU required)
-torch --index-url https://download.pytorch.org/whl/cpu
+# GNN dependencies
+torch

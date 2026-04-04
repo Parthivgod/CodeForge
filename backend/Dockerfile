@@ -1,9 +1,11 @@
 # backend/Dockerfile
-FROM python:3.10-slim
+
+# ---- Stage 1: Builder ----
+FROM python:3.10-slim AS builder
 
 WORKDIR /app
 
-# Install system dependencies required for building python packages and git for cloning repos
+# Install system dependencies required for building C extensions (tree-sitter, etc.)
 RUN apt-get update && apt-get install -y \
     gcc \
     g++ \
@@ -11,13 +13,35 @@ RUN apt-get update && apt-get install -y \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements first to leverage Docker cache
+# Copy requirements
 COPY requirements.txt .
 
-# Install Python dependencies
+# Create a virtual environment so we can easily copy installed packages to the final image
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+# Install CPU-specific PyTorch FIRST to guarantee no NVIDIA wheels are pulled in
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+
+# Install remaining dependencies from requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy the rest of the backend application
+
+# ---- Stage 2: Runtime ----
+FROM python:3.10-slim
+
+WORKDIR /app
+
+# Install git since the backend still needs it at runtime for GitPython analysis
+RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
+
+# Copy the pre-built virtual environment from the builder stage
+COPY --from=builder /opt/venv /opt/venv
+
+# Ensure Python uses the virtual environment
+ENV PATH="/opt/venv/bin:$PATH"
+
+# Copy the rest of the backend application code
 COPY . .
 
 # Expose the API port
