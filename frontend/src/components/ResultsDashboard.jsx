@@ -137,7 +137,7 @@ const ResultsDashboard = ({ results, jobId, onReset }) => {
 
                 {/* Right panel */}
                 <aside
-                    className="w-80 flex-shrink-0 flex flex-col"
+                    className="w-80 flex-shrink-0 flex flex-col min-h-0 overflow-hidden"
                     style={{ borderLeft: '1px solid rgba(255,255,255,0.07)', background: 'rgba(15,23,42,0.6)' }}
                     aria-label="Detail panel"
                 >

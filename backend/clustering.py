@@ -37,17 +37,29 @@ def cluster_nodes(embeddings):
             risk = 'low'
         languages = [node.get('language', 'unknown') for node in nodes]
         primary_language = max(set(languages), key=languages.count) if languages else 'unknown'
-        
-        cleaned_files = [re.sub(r'^temp[/\\][^/\\]+[/\\](repo[/\\])?', '', f) for f in files]
+
+        # Normalise paths to forward slashes, strip Windows drive letters (e.g. "C:\"),
+        # and strip temp/xxx/repo/ prefixes before computing the common directory prefix.
+        # Without this fix, os.path.commonprefix returns "C:" on Windows, causing every
+        # cluster to be named "C:".
+        def _normalise(path):
+            p = path.replace('\\', '/')
+            p = re.sub(r'^[A-Za-z]:/', '', p)           # strip "C:/" style drive letter
+            p = re.sub(r'^temp/[^/]+/(repo/)?', '', p)  # strip temp/xxx/repo/ prefix
+            return p
+
+        cleaned_files = [_normalise(f) for f in files]
         dirnames = [os.path.dirname(f) for f in cleaned_files if f]
         common_prefix = os.path.commonprefix(dirnames) if dirnames else ""
-        
+
         first_token = ""
         if common_prefix:
-            parts = [p for p in re.split(r'[/\\]', common_prefix) if p]
+            parts = [p for p in common_prefix.split('/') if p]
+            # Skip any leftover drive-letter tokens (e.g. "C:")
+            parts = [p for p in parts if not re.match(r'^[A-Za-z]:$', p)]
             if parts:
                 first_token = parts[0]
-                
+
         if first_token:
             cluster_name = first_token.replace('_', ' ').title()
         else:
@@ -56,7 +68,7 @@ def cluster_nodes(embeddings):
                 cluster_name = " / ".join(top_func_class[:3])
             else:
                 cluster_name = f"Component {cluster_id + 1}"
-                
+
         clusters.append({
             'id': int(cluster_id + 1),
             'name': cluster_name,
@@ -76,7 +88,37 @@ def cluster_nodes(embeddings):
     print(f"Created {len(clusters)} clusters")
     return clusters
 
+def _cluster_cache_key(clusters):
+    """Build a stable, content-addressable hash for a list of clusters."""
+    import hashlib
+    fingerprint = json.dumps(
+        [sorted(c.get("node_ids", [])) for c in clusters],
+        sort_keys=True,
+    )
+    return "cluster_label_" + hashlib.sha256(fingerprint.encode()).hexdigest()
+
+
 def label_clusters_with_llm(clusters, bedrock_client, model_id):
+    # ------------------------------------------------------------------
+    # Cache check — skip the LLM if we've labelled this exact set before
+    # ------------------------------------------------------------------
+    from persistent_cache import PersistentCache
+    _cache_file = os.path.join(os.path.dirname(__file__), "llm_cache.json")
+    _cache = PersistentCache(_cache_file)
+
+    cache_key = _cluster_cache_key(clusters)
+    cached = _cache.get(cache_key)
+    if cached and isinstance(cached, list) and len(cached) == len(clusters):
+        print(f"[Clustering] Cache hit — reusing labels for {len(clusters)} clusters.")
+        for i, data in enumerate(cached):
+            clusters[i]["name"] = data.get("service_name", clusters[i]["name"])
+            clusters[i]["description"] = data.get("description", "")
+            clusters[i]["responsibilities"] = data.get("responsibilities", [])
+        return clusters
+
+    # ------------------------------------------------------------------
+    # Cache miss — call the LLM
+    # ------------------------------------------------------------------
     try:
         summaries = []
         for i, cluster in enumerate(clusters):
@@ -124,6 +166,10 @@ def label_clusters_with_llm(clusters, bedrock_client, model_id):
         response_json = json.loads(response_text)
         
         if isinstance(response_json, list) and len(response_json) == len(clusters):
+            # Persist to cache for future runs
+            _cache.set(cache_key, response_json)
+            print(f"[Clustering] Cached LLM labels for {len(clusters)} clusters.")
+
             for i, data in enumerate(response_json):
                 clusters[i]["name"] = data.get("service_name", clusters[i]["name"])
                 clusters[i]["description"] = data.get("description", "")

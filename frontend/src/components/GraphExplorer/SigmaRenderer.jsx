@@ -9,20 +9,52 @@ import useGraphStore from '../../store/useGraphStore';
 /* ─── Performance thresholds ─────────────────────────────────── */
 const PERF = { LARGE: 200, HUGE: 500, MASSIVE: 1000 };
 
-/* ─── Dagre layout — LR orientation, tighter spacing ─────────── */
+/* ─── Dagre layout — adaptive orientation, hierarchy-only edges ── */
 function applyDagreLayout(graph) {
     const g = new dagre.graphlib.Graph();
-    // LR reads more naturally for codebases; tighter spacing reduces whitespace
-    g.setGraph({ rankdir: 'LR', nodesep: 120, ranksep: 220, edgesep: 60 });
+
+    const N = graph.order;
+    let rankdir, nodesep, ranksep, edgesep;
+    if (N < 30) {
+        rankdir = 'TB'; nodesep = 90; ranksep = 140; edgesep = 40;
+    } else if (N < 80) {
+        rankdir = 'TB'; nodesep = 55; ranksep = 100; edgesep = 25;
+    } else {
+        rankdir = 'TB'; nodesep = 35; ranksep = 70; edgesep = 15;
+    }
+
+    g.setGraph({ rankdir, nodesep, ranksep, edgesep });
     g.setDefaultEdgeLabel(() => ({}));
-    graph.forEachNode((id) => g.setNode(id, { width: 160, height: 60 }));
-    graph.forEachEdge((key, attrs, src, tgt) => g.setEdge(src, tgt));
+    graph.forEachNode((id) => g.setNode(id, { width: 110, height: 36 }));
+
+    // Only feed TRUE call-hierarchy edges into dagre.
+    // Feeding contains/depends_on/structural edges causes dagre to
+    // treat every node as the same rank, collapsing everything onto one line.
+    const LAYOUT_EDGE_TYPES = new Set(['calls', 'uses_api']);
+    graph.forEachEdge((key, attrs, src, tgt) => {
+        const et = attrs.label || attrs.type || 'calls';
+        if (LAYOUT_EDGE_TYPES.has(et)) g.setEdge(src, tgt);
+    });
+
     dagre.layout(g);
     g.nodes().forEach((id) => {
         const pos = g.node(id);
         if (pos && graph.hasNode(id)) {
             graph.setNodeAttribute(id, 'x', pos.x);
             graph.setNodeAttribute(id, 'y', pos.y);
+        }
+    });
+
+    // Nodes that dagre left unpositioned (no layout edges) get placed
+    // at the bottom of the graph so they don’t pile up at (0,0).
+    let maxY = 0;
+    graph.forEachNode((id, attrs) => { if ((attrs.y || 0) > maxY) maxY = attrs.y || 0; });
+    let orphanX = 0;
+    graph.forEachNode((id, attrs) => {
+        if (!attrs.x && !attrs.y) {
+            graph.setNodeAttribute(id, 'x', orphanX);
+            graph.setNodeAttribute(id, 'y', maxY + ranksep);
+            orphanX += nodesep + 110;
         }
     });
 }
@@ -37,8 +69,8 @@ const TYPE_COLORS = {
     module: '#8b5cf6', database: '#f59e0b', external: '#ec4899', api_call: '#f59e0b',
 };
 const CLUSTER_COLORS = [
-    '#3b82f6','#10b981','#f97316','#8b5cf6',
-    '#ec4899','#14b8a6','#f59e0b','#6366f1','#ef4444','#22d3ee',
+    '#3b82f6', '#10b981', '#f97316', '#8b5cf6',
+    '#ec4899', '#14b8a6', '#f59e0b', '#6366f1', '#ef4444', '#22d3ee',
 ];
 const EDGE_COLORS = {
     calls: '#3b82f6', uses_api: '#f59e0b', contains: '#8b5cf6',
@@ -48,27 +80,27 @@ const EDGE_COLORS = {
 // Legend metadata — used both for node and edge legends
 const RISK_LEGEND = [
     { key: 'critical', label: 'Critical', color: '#ef4444' },
-    { key: 'high',     label: 'High',     color: '#f97316' },
+    { key: 'high', label: 'High', color: '#f97316' },
     { key: 'moderate', label: 'Moderate', color: '#eab308' },
-    { key: 'low',      label: 'Low',      color: '#22c55e' },
-    { key: 'none',     label: 'None',     color: '#64748b' },
+    { key: 'low', label: 'Low', color: '#22c55e' },
+    { key: 'none', label: 'None', color: '#64748b' },
 ];
 const EDGE_LEGEND = [
-    { key: 'calls',      label: 'Calls',      color: '#3b82f6' },
-    { key: 'contains',   label: 'Contains',   color: '#8b5cf6' },
-    { key: 'depends_on', label: 'Imports',    color: '#14b8a6' },
-    { key: 'uses_api',   label: 'Uses API',   color: '#f59e0b' },
-    { key: 'flow',       label: 'Data Flow',  color: '#ec4899' },
+    { key: 'calls', label: 'Calls', color: '#3b82f6' },
+    { key: 'contains', label: 'Contains', color: '#8b5cf6' },
+    { key: 'depends_on', label: 'Imports', color: '#14b8a6' },
+    { key: 'uses_api', label: 'Uses API', color: '#f59e0b' },
+    { key: 'flow', label: 'Data Flow', color: '#ec4899' },
     { key: 'structural', label: 'Structural', color: '#6366f1' },
 ];
 
 /* ─── Helpers ────────────────────────────────────────────────── */
-function basename(fp) { return fp ? fp.replace(/\\/g,'/').split('/').pop() || fp : 'unknown'; }
+function basename(fp) { return fp ? fp.replace(/\\/g, '/').split('/').pop() || fp : 'unknown'; }
 function truncate(s, n = 24) { return s && s.length > n ? s.slice(0, n - 1) + '…' : s; }
 function aggregateRisk(nodes) {
-    const p = { critical:5, high:4, moderate:3, medium:3, low:2, none:1 };
+    const p = { critical: 5, high: 4, moderate: 3, medium: 3, low: 2, none: 1 };
     let mx = 0, mr = 'none';
-    for (const n of nodes) { const r = n.risk_level||n.risk||'none'; if((p[r]||0)>mx){mx=p[r]||0;mr=r;} }
+    for (const n of nodes) { const r = n.risk_level || n.risk || 'none'; if ((p[r] || 0) > mx) { mx = p[r] || 0; mr = r; } }
     return mr;
 }
 function getNodeSize(n) {
@@ -109,15 +141,15 @@ const ToolBtn = ({ onClick, active, activeStyle, children, label }) => (
 // Renders a scaled-down version of all nodes and the current viewport rect.
 const Minimap = ({ graphRef, sigmaRef }) => {
     const canvasRef = useRef(null);
-    const rafRef    = useRef(null);
+    const rafRef = useRef(null);
 
     useEffect(() => {
-        const canvas  = canvasRef.current;
-        const sigma   = sigmaRef.current;
-        const graph   = graphRef.current;
+        const canvas = canvasRef.current;
+        const sigma = sigmaRef.current;
+        const graph = graphRef.current;
         if (!canvas || !sigma || !graph || graph.order === 0) return;
 
-        const W = canvas.width  = canvas.offsetWidth  * window.devicePixelRatio;
+        const W = canvas.width = canvas.offsetWidth * window.devicePixelRatio;
         const H = canvas.height = canvas.offsetHeight * window.devicePixelRatio;
         const ctx = canvas.getContext('2d');
 
@@ -143,7 +175,7 @@ const Minimap = ({ graphRef, sigmaRef }) => {
             ctx.globalAlpha = 0.25;
             graph.forEachEdge((key, attrs, src, tgt, srcAttrs, tgtAttrs) => {
                 ctx.strokeStyle = attrs.color || '#475569';
-                ctx.lineWidth   = 0.8;
+                ctx.lineWidth = 0.8;
                 ctx.beginPath();
                 ctx.moveTo(toMX(srcAttrs.x), toMY(srcAttrs.y));
                 ctx.lineTo(toMX(tgtAttrs.x), toMY(tgtAttrs.y));
@@ -162,14 +194,14 @@ const Minimap = ({ graphRef, sigmaRef }) => {
 
             // Draw viewport rectangle
             try {
-                const cam    = sigma.getCamera();
+                const cam = sigma.getCamera();
                 const extent = sigma.getGraphExtent?.() || { x: [minX, maxX], y: [minY, maxY] };
                 const { x: cx, y: cy, ratio } = cam.getState();
 
                 // Map camera center back to graph coords
                 const vpW = sigma.getContainer().offsetWidth;
                 const vpH = sigma.getContainer().offsetHeight;
-                const halfW = (vpW / 2)  * ratio;
+                const halfW = (vpW / 2) * ratio;
                 const halfH = (vpH / 2) * ratio;
 
                 const rx = toMX(cx - halfW);
@@ -178,9 +210,9 @@ const Minimap = ({ graphRef, sigmaRef }) => {
                 const rh = toMY(cy + halfH) - ry;
 
                 ctx.strokeStyle = 'rgba(99,102,241,0.8)';
-                ctx.lineWidth   = 1.5;
+                ctx.lineWidth = 1.5;
                 ctx.strokeRect(rx, ry, rw, rh);
-                ctx.fillStyle   = 'rgba(99,102,241,0.08)';
+                ctx.fillStyle = 'rgba(99,102,241,0.08)';
                 ctx.fillRect(rx, ry, rw, rh);
             } catch { /* camera not ready */ }
 
@@ -195,7 +227,7 @@ const Minimap = ({ graphRef, sigmaRef }) => {
         <canvas
             ref={canvasRef}
             style={{
-                width:  '100%',
+                width: '100%',
                 height: '100%',
                 display: 'block',
             }}
@@ -262,38 +294,38 @@ const Legend = ({ colorMode }) => (
 /* ═══════════════════════════════════════════════════════════════ */
 const SigmaRenderer = ({ nodes, edges }) => {
     const containerRef = useRef(null);
-    const sigmaRef     = useRef(null);
-    const graphRef     = useRef(null);
+    const sigmaRef = useRef(null);
+    const graphRef = useRef(null);
 
-    const selectNode          = useGraphStore((s) => s.selectNode);
-    const setGraphData        = useGraphStore((s) => s.setGraphData);
-    const setHoveredNode      = useGraphStore((s) => s.setHoveredNode);
-    const selectedNodeId      = useGraphStore((s) => s.selectedNodeId);
-    const hoveredNodeId       = useGraphStore((s) => s.hoveredNodeId);
-    const filters             = useGraphStore((s) => s.filters);
-    const expandedFiles       = useGraphStore((s) => s.expandedFiles);
+    const selectNode = useGraphStore((s) => s.selectNode);
+    const setGraphData = useGraphStore((s) => s.setGraphData);
+    const setHoveredNode = useGraphStore((s) => s.setHoveredNode);
+    const selectedNodeId = useGraphStore((s) => s.selectedNodeId);
+    const hoveredNodeId = useGraphStore((s) => s.hoveredNodeId);
+    const filters = useGraphStore((s) => s.filters);
+    const expandedFiles = useGraphStore((s) => s.expandedFiles);
     const toggleFileExpansion = useGraphStore((s) => s.toggleFileExpansion);
-    const collapseAll         = useGraphStore((s) => s.collapseAll);
-    const expandAll           = useGraphStore((s) => s.expandAll);
-    const colorMode           = useGraphStore((s) => s.colorMode);
-    const setColorMode        = useGraphStore((s) => s.setColorMode);
+    const collapseAll = useGraphStore((s) => s.collapseAll);
+    const expandAll = useGraphStore((s) => s.expandAll);
+    const colorMode = useGraphStore((s) => s.colorMode);
+    const setColorMode = useGraphStore((s) => s.setColorMode);
     const highlightedClusterId = useGraphStore((s) => s.highlightedClusterId);
 
     const selectedRef = useRef(null);
-    const hoveredRef  = useRef(null);
+    const hoveredRef = useRef(null);
 
-    const nodeCount      = useMemo(() => nodes.length, [nodes.length]);
-    const isLargeGraph   = nodeCount > PERF.LARGE;
-    const isHugeGraph    = nodeCount > PERF.HUGE;
+    const nodeCount = useMemo(() => nodes.length, [nodes.length]);
+    const isLargeGraph = nodeCount > PERF.LARGE;
+    const isHugeGraph = nodeCount > PERF.HUGE;
     const isMassiveGraph = nodeCount > PERF.MASSIVE;
 
     useEffect(() => { selectedRef.current = selectedNodeId; sigmaRef.current?.refresh(); }, [selectedNodeId]);
-    useEffect(() => { hoveredRef.current  = hoveredNodeId;  sigmaRef.current?.refresh(); }, [hoveredNodeId]);
+    useEffect(() => { hoveredRef.current = hoveredNodeId; sigmaRef.current?.refresh(); }, [hoveredNodeId]);
 
     /* ── Drill-down visibility ─────────────────────────────── */
     const { visibleNodes, visibleEdges } = useMemo(() => {
         const byFile = {};
-        for (const n of nodes) { const f = n.file||'unknown'; (byFile[f]||(byFile[f]=[])).push(n); }
+        for (const n of nodes) { const f = n.file || 'unknown'; (byFile[f] || (byFile[f] = [])).push(n); }
 
         const vNodes = [];
         const fileNodeIds = {};
@@ -301,8 +333,10 @@ const SigmaRenderer = ({ nodes, edges }) => {
         for (const [fp, children] of Object.entries(byFile)) {
             const fileId = `__file__${fp}`;
             fileNodeIds[fp] = new Set(children.map(c => c.id));
-            // Raise collapse threshold to 4 — small files stay expanded by default
-            if (children.length <= 3 || expandedFiles.has(fp)) {
+            // Auto-expand only tiny files (≤2 nodes) or explicitly expanded ones.
+            // On large graphs nothing auto-expands — user must double-click to drill in.
+            const autoExpandThreshold = nodes.length > 50 ? 0 : 2;
+            if (children.length <= autoExpandThreshold || expandedFiles.has(fp)) {
                 for (const c of children) vNodes.push(c);
             } else {
                 vNodes.push({
@@ -330,7 +364,7 @@ const SigmaRenderer = ({ nodes, edges }) => {
             let src = nodeIdToFileId[e.source] || e.source;
             let tgt = nodeIdToFileId[e.target] || e.target;
             if (src === tgt || !visibleIds.has(src) || !visibleIds.has(tgt)) continue;
-            const k = `${src}__${tgt}__${e.type||'calls'}`;
+            const k = `${src}__${tgt}__${e.type || 'calls'}`;
             if (seen.has(k)) continue; seen.add(k);
             vEdges.push({ ...e, source: src, target: tgt });
         }
@@ -343,14 +377,14 @@ const SigmaRenderer = ({ nodes, edges }) => {
 
     /* ── Build graphology graph ────────────────────────────── */
     const buildGraph = useCallback(() => {
-        const graph   = new Graph();
+        const graph = new Graph();
         const nodeIds = new Set();
 
         const filtered = visibleNodes.filter(n => {
             const risk = n.risk_level || n.risk || 'none';
             const type = n.type || 'function';
             if (!filters.riskLevels.includes(risk)) return false;
-            if (!filters.nodeTypes.includes(type))  return false;
+            if (!filters.nodeTypes.includes(type)) return false;
             if (filters.searchQuery && !n.name?.toLowerCase().includes(filters.searchQuery.toLowerCase()) && !n.id?.toLowerCase().includes(filters.searchQuery.toLowerCase())) return false;
             return true;
         });
@@ -408,15 +442,15 @@ const SigmaRenderer = ({ nodes, edges }) => {
             if (graph.hasEdge(k)) return;
 
             const pairKey = [e.source, e.target].sort().join('__');
-            const total   = edgePairCount[pairKey] || 1;
+            const total = edgePairCount[pairKey] || 1;
             edgePairIdx[pairKey] = (edgePairIdx[pairKey] || 0) + 1;
             const idx = edgePairIdx[pairKey];
 
             // Curvature: spread parallel edges so they don't overlap
-            // Single edges get a slight curve; multiple edges fan out
-            const baseCurve = 0.15;
+            // Tighter values (0.08 base, 0.12 spread) keep edges readable
+            const baseCurve = 0.08;
             const curvature = total > 1
-                ? baseCurve + (idx - 1) * 0.2 * (idx % 2 === 0 ? -1 : 1)
+                ? baseCurve + (idx - 1) * 0.12 * (idx % 2 === 0 ? -1 : 1)
                 : baseCurve;
 
             try {
@@ -424,8 +458,10 @@ const SigmaRenderer = ({ nodes, edges }) => {
                     type: 'curved',
                     curvature,
                     color: EDGE_COLORS[et] || '#94a3b8',
-                    size: et === 'calls' ? 2.5 : 1.8,
+                    size: et === 'calls' ? 1.5 : 1.2,
                     label: et,
+                    // Reduce opacity on call edges so dense graphs don't overdraw
+                    forceLabel: false,
                 });
             } catch { /* skip duplicate */ }
         });
@@ -445,21 +481,21 @@ const SigmaRenderer = ({ nodes, edges }) => {
         applyDagreLayout(graph);
 
         const sigma = new Sigma(graph, containerRef.current, {
-            renderLabels:               !isMassiveGraph,
+            renderLabels: !isMassiveGraph,
             labelRenderedSizeThreshold: isLargeGraph ? 8 : 5,
-            labelSize:                  isHugeGraph  ? 12 : 14,
-            labelWeight:                'bold',
-            labelColor:                 { color: '#e2e8f0' },
-            labelFont:                  'Inter, system-ui, sans-serif',
-            defaultEdgeType:            'curved',
-            defaultNodeColor:           '#64748b',
-            defaultEdgeColor:           '#475569',
-            minCameraRatio:             isLargeGraph ? 0.01 : 0.02,
-            maxCameraRatio:             isLargeGraph ? 10   : 20,
-            stagePadding:               isHugeGraph  ? 40   : 60,
-            labelDensity:               isHugeGraph  ? 0.3  : 0.6,
-            labelGridCellSize:          isHugeGraph  ? 240  : 180,
-            enableEdgeEvents:           !isLargeGraph,
+            labelSize: isHugeGraph ? 12 : 14,
+            labelWeight: 'bold',
+            labelColor: { color: '#e2e8f0' },
+            labelFont: 'Inter, system-ui, sans-serif',
+            defaultEdgeType: 'curved',
+            defaultNodeColor: '#64748b',
+            defaultEdgeColor: '#475569',
+            minCameraRatio: isLargeGraph ? 0.01 : 0.02,
+            maxCameraRatio: isLargeGraph ? 10 : 20,
+            stagePadding: isHugeGraph ? 40 : 60,
+            labelDensity: isMassiveGraph ? 0.2 : isHugeGraph ? 0.4 : 0.7,
+            labelGridCellSize: isMassiveGraph ? 300 : isHugeGraph ? 200 : 150,
+            enableEdgeEvents: !isLargeGraph,
             // Register curved edge renderer
             edgeProgramClasses: {
                 curved: EdgeCurvedArrowProgram,
@@ -485,23 +521,28 @@ const SigmaRenderer = ({ nodes, edges }) => {
                 const sel = selectedRef.current;
                 if (sel) {
                     const ends = graph.extremities(edge);
-                    if (!ends.includes(sel)) res.hidden = true;
-                    else { res.size = 3.5; res.color = '#60a5fa'; }
+                    if (!ends.includes(sel)) {
+                        res.hidden = true;
+                    } else {
+                        res.size = 3.0;
+                        res.color = '#60a5fa';
+                        res.zIndex = 1;
+                    }
                 }
                 return res;
             },
         });
 
-        sigma.on('clickNode',       ({ node }) => selectNode(node));
+        sigma.on('clickNode', ({ node }) => selectNode(node));
         sigma.on('doubleClickNode', ({ node, event }) => {
             event.original?.preventDefault?.();
             const raw = graph.getNodeAttribute(node, '_raw');
             if (raw?._isFileNode) toggleFileExpansion(raw._filePath);
-            else if (raw?.file)   toggleFileExpansion(raw.file);
+            else if (raw?.file) toggleFileExpansion(raw.file);
         });
         sigma.on('clickStage', () => selectNode(null));
-        sigma.on('enterNode',  ({ node }) => { setHoveredNode(node);  if (containerRef.current) containerRef.current.style.cursor = 'pointer'; });
-        sigma.on('leaveNode',  ()         => { setHoveredNode(null); if (containerRef.current) containerRef.current.style.cursor = 'default'; });
+        sigma.on('enterNode', ({ node }) => { setHoveredNode(node); if (containerRef.current) containerRef.current.style.cursor = 'pointer'; });
+        sigma.on('leaveNode', () => { setHoveredNode(null); if (containerRef.current) containerRef.current.style.cursor = 'default'; });
 
         sigmaRef.current = sigma;
         return () => { if (sigmaRef.current) { sigmaRef.current.kill(); sigmaRef.current = null; } };
@@ -634,7 +675,7 @@ const SigmaRenderer = ({ nodes, edges }) => {
                 >
                     <Zap className="w-3.5 h-3.5 text-blue-300" aria-hidden="true" />
                     <span className="tabular-nums font-mono font-semibold">{nodeCount}</span> nodes
-                    {isHugeGraph    && <span className="text-blue-400">· Reduced labels</span>}
+                    {isHugeGraph && <span className="text-blue-400">· Reduced labels</span>}
                     {isMassiveGraph && <span className="text-blue-400">· Minimal rendering</span>}
                 </div>
             )}

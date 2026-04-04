@@ -26,6 +26,7 @@ import time
 import threading
 from typing import List, Dict, Any, Optional
 from datetime import datetime
+from persistent_cache import PersistentCache
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dotenv import load_dotenv
 import boto3
@@ -329,20 +330,24 @@ def _parse_json_response(raw: str) -> Optional[Dict]:
     return None
 
 # ---------------------------------------------------------------------------
-# NODE HASHING / RESULT CACHE
+# NODE HASHING / RESULT CACHE  (persistent, file-backed)
 # ---------------------------------------------------------------------------
 
-# Persists for the lifetime of the process — repeated uploads of the same
-# codebase skip re-analysis of unchanged nodes entirely.
-_result_cache: Dict[str, Any] = {}
-_cache_lock = threading.Lock()
+# Cache file lives next to the orchestrator module.
+_CACHE_FILE = os.path.join(os.path.dirname(__file__), "llm_cache.json")
+_result_cache = PersistentCache(_CACHE_FILE)
+
+# Version salt — bump this when system prompts change materially so that
+# stale cached results are automatically invalidated.
+_CACHE_VERSION = "v1"
 
 
 def _node_hash(node: Dict) -> str:
-    """Content-addressable hash for a node."""
+    """Content-addressable hash for a node (includes cache version)."""
     calls = node.get("calls", [])
     call_names = sorted([c if isinstance(c, str) else c.get("name", "") for c in calls])
     key_parts = json.dumps({
+        "_v":     _CACHE_VERSION,
         "name":   node.get("name"),
         "type":   node.get("type"),
         "file":   node.get("file"),
@@ -354,15 +359,11 @@ def _node_hash(node: Dict) -> str:
 
 
 def _cache_get(node: Dict) -> Optional[Dict]:
-    h = _node_hash(node)
-    with _cache_lock:
-        return _result_cache.get(h)
+    return _result_cache.get(_node_hash(node))
 
 
 def _cache_set(node: Dict, value: Dict):
-    h = _node_hash(node)
-    with _cache_lock:
-        _result_cache[h] = value
+    _result_cache.set(_node_hash(node), value)
 
 # ---------------------------------------------------------------------------
 # HEURISTIC TIER-0 PRE-FILTER

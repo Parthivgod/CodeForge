@@ -13,7 +13,7 @@ const useGraphStore = create((set, get) => ({
     filters: {
         riskLevels: ['low', 'moderate', 'high', 'critical', 'none'],
         nodeTypes: ['file', 'function', 'class', 'module', 'database', 'external', 'api_call'],
-        edgeTypes: ['calls', 'uses_api', 'contains', 'structural', 'dependency', 'depends_on', 'flow'],
+        edgeTypes: ['calls', 'uses_api', 'depends_on', 'flow'],
         searchQuery: '',
         riskPathOnly: false,
     },

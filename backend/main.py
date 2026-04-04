@@ -334,7 +334,7 @@ def run_pipeline(job_id: str, zip_path: str):
                 f"Highest risk detected in `{hottest.get('name', 'unknown')}` "
                 f"({hottest.get('risk_level', 'unknown')} risk"
                 f"{', ' + hottest.get('architectural_role', '') if hottest.get('architectural_role') else ''}). "
-                f"Confidence: {confidence_pct} across {len(confidence_scores)} analyzed nodes."
+                f"Confidence: {confidence_pct} across {len(nodes)} analyzed nodes."
             )
         else:
             insight = f"Codebase Analysis Report — {num_nodes} nodes, {num_edges} edges, {confidence_pct} confidence."
