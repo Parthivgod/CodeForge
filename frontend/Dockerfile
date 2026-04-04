@@ -12,6 +12,11 @@ RUN npm install
 
 # Copy application files and build
 COPY . .
+
+# Pass the backend URL as a build argument so Vite can bake it into the static files
+ARG VITE_API_URL
+ENV VITE_API_URL=$VITE_API_URL
+
 RUN npm run build
 
 # Stage 2: Serve the application with Nginx
