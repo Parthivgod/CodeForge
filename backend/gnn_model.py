@@ -267,8 +267,14 @@ def generate_gnn_embeddings(nodes: List[Dict], edges: List[Dict],
         adj_norm = normalise_adjacency(adj_raw)              # (N, N) normalised
 
         # ------------------------------------------------------------------
-        # Step 4: Initialise and train the Graph Autoencoder
+        # Step 4: Initialise and load/train the Graph Autoencoder
         # ------------------------------------------------------------------
+        import os
+        import json
+        
+        pretrained_path = os.path.join(os.path.dirname(__file__), "gnn_encoder_pretrained.pt")
+        meta_path = os.path.join(os.path.dirname(__file__), "gnn_encoder_pretrained_meta.json")
+        
         model = GraphAutoencoder(
             in_features=in_features,
             hidden_dim=hidden_dim,
@@ -276,11 +282,23 @@ def generate_gnn_embeddings(nodes: List[Dict], edges: List[Dict],
             dropout=0.3 if N > 20 else 0.0   # No dropout on tiny graphs
         )
 
-        print(f"[GNN] Training Graph Autoencoder  "
-              f"(in={in_features} → hidden={hidden_dim} → embed={embed_dim}, "
-              f"epochs={epochs})")
-
-        model = train_gae(model, x, adj_norm, adj_raw, epochs=epochs)
+        if os.path.exists(pretrained_path):
+            print(f"[GNN] Found pretrained GNN weights at {pretrained_path}")
+            try:
+                # Load state dict strictly into the encoder
+                model.encoder.load_state_dict(torch.load(pretrained_path, map_location=torch.device('cpu'), weights_only=True))
+                print("[GNN] Successfully loaded pretrained weights. Skipping on-the-fly training.")
+            except Exception as e:
+                print(f"[GNN] Failed to load pretrained weights: {e}. Falling back to on-the-fly training.")
+                print(f"[GNN] Training Graph Autoencoder  "
+                      f"(in={in_features} → hidden={hidden_dim} → embed={embed_dim}, "
+                      f"epochs={epochs})")
+                model = train_gae(model, x, adj_norm, adj_raw, epochs=epochs)
+        else:
+            print(f"[GNN] Training Graph Autoencoder  "
+                  f"(in={in_features} → hidden={hidden_dim} → embed={embed_dim}, "
+                  f"epochs={epochs})")
+            model = train_gae(model, x, adj_norm, adj_raw, epochs=epochs)
 
         # ------------------------------------------------------------------
         # Step 5: Extract embeddings (inference mode, no gradient)

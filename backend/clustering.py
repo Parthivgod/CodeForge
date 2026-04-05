@@ -45,8 +45,11 @@ def cluster_nodes(embeddings):
         def _normalise(path):
             p = path.replace('\\', '/')
             p = re.sub(r'^[A-Za-z]:/', '', p)           # strip "C:/" style drive letter
-            p = re.sub(r'^temp/[^/]+/(repo/)?', '', p)  # strip temp/xxx/repo/ prefix
-            return p
+            # Strip anything up to and including /repo/ or codeforge job directories
+            p = re.sub(r'^.*?/(repo|codeforge/[^/]+)/', '', p)
+            # Clean generic prefixes
+            p = re.sub(r'^/?(tmp|temp|var|app)/', '', p)
+            return p.strip('/')
 
         cleaned_files = [_normalise(f) for f in files]
         dirnames = [os.path.dirname(f) for f in cleaned_files if f]
@@ -159,10 +162,19 @@ def label_clusters_with_llm(clusters, bedrock_client, model_id):
             modelId=model_id,
             messages=[{"role": "user", "content": [{"text": user_prompt}]}],
             system=[{"text": system_prompt}],
-            inferenceConfig={"temperature": 0.2, "maxTokens": 4096}
+            inferenceConfig={"temperature": 0.0, "maxTokens": 4096}
         )
         
-        response_text = response['output']['message']['content'][0]['text']
+        # Safely extract text from Bedrock response (content blocks may vary)
+        output_message = response.get('output', {}).get('message', {})
+        content_blocks = output_message.get('content', [])
+        response_text = "".join(block.get("text", "") for block in content_blocks)
+        
+        # Clean markdown wrappers if model ignores STRICT JSON rule
+        if response_text.startswith("```"):
+            response_text = re.sub(r"^```(?:json)?\s*", "", response_text)
+            response_text = re.sub(r"\s*```$", "", response_text)
+            
         response_json = json.loads(response_text)
         
         if isinstance(response_json, list) and len(response_json) == len(clusters):
@@ -176,6 +188,6 @@ def label_clusters_with_llm(clusters, bedrock_client, model_id):
                 clusters[i]["responsibilities"] = data.get("responsibilities", [])
                 
     except Exception as e:
-        pass
+        print(f"[Clustering] LLM Labelling Error: {e}")
         
     return clusters

@@ -16,5 +16,4 @@ openai
 GitPython
 scikit-learn
 langsmith
-# GNN dependencies
-torch
+# GNN dependencies are installed directly via Dockerfile so pip doesn't pull CUDA defaults

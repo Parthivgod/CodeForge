@@ -319,7 +319,7 @@ def _parse_json_response(raw: str) -> Optional[Dict]:
     try:
         return json.loads(raw)
     except json.JSONDecodeError:
-        match = re.search(r"(\{.*\})", raw, re.DOTALL)
+        match = re.search(r"(\{.*\}|\[.*\])", raw, re.DOTALL)
         if match:
             try:
                 return json.loads(match.group(1))
@@ -484,8 +484,22 @@ def classify_nodes(client, nodes: List[Dict], all_nodes: List[Dict]) -> Dict[str
     )
     raw    = _call_model(client, "Mapper", cfg["model_id"], SYSTEM_PROMPT_MAPPER, prompt, cfg["temperature"])
     parsed = _parse_json_response(raw)
-    if not parsed or "classifications" not in parsed:
-        print("[Mapper] Failed to parse response — defaulting to Tier 1.")
+    
+    classifications_list = None
+    if isinstance(parsed, list):
+        classifications_list = parsed
+    elif isinstance(parsed, dict):
+        if "classifications" in parsed:
+            classifications_list = parsed["classifications"]
+        else:
+            # Maybe it used a different key
+            for key, val in parsed.items():
+                if isinstance(val, list):
+                    classifications_list = val
+                    break
+
+    if not classifications_list:
+        print(f"[Mapper] Failed to extract 'classifications'. Raw LLM output:\n{raw[:500]}...")
         return {
             n["id"]: {
                 "classification": "unknown", "risk_tier": 1,
@@ -494,7 +508,7 @@ def classify_nodes(client, nodes: List[Dict], all_nodes: List[Dict]) -> Dict[str
             }
             for n in nodes
         }
-    return {c["id"]: c for c in parsed["classifications"] if "id" in c}
+    return {c["id"]: c for c in classifications_list if "id" in c}
 
 
 def _run_mapper_parallel(client, nodes_to_classify: List[Dict],

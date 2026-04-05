@@ -446,12 +446,12 @@ def build_cpg(path: str, job_id: str) -> Dict[str, Any]:
     print(f"[CPG] Deduplicated {len(all_nodes) - len(unique_nodes)} duplicate API nodes")
     print(f"[CPG] Total nodes: {len(unique_nodes)} ({len(non_api_nodes)} code entities + {len(api_nodes)} unique APIs)")
     
-    unique_nodes = {n['id']: n for n in unique_nodes}.values()
+    unique_nodes = sorted(list({n['id']: n for n in unique_nodes}.values()), key=lambda x: x['id'])
     
     G = nx.DiGraph()
     for node in unique_nodes: G.add_node(node['id'], **node)
     
-    edges = build_edges(list(unique_nodes), global_symbols)
+    edges = build_edges(unique_nodes, global_symbols)
     
     # Build inter-file dependency edges from import resolution
     module_ids = {n['id'] for n in unique_nodes if n.get('type') == 'module'}
@@ -459,6 +459,8 @@ def build_cpg(path: str, job_id: str) -> Dict[str, Any]:
     edges.extend(import_edges)
     print(f"[CPG] Resolved {len(import_edges)} inter-file dependency edges")
     
+    edges.sort(key=lambda e: (e['source'], e['target'], e.get('type', '')))
+
     for e in edges: G.add_edge(e['source'], e['target'], type=e['type'], confidence=e['confidence'])
     
     # Feature Engineering Injection

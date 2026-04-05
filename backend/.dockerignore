@@ -5,3 +5,6 @@ venv/
 env/
 .env
 temp/
+training_data/
+training_log.json
+llm_cache.json
