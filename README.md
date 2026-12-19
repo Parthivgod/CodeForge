@@ -1,70 +1,37 @@
 # CodeForge
 
-**CodeForge** is an AI-powered code analysis tool that helps developers break down monolithic applications into microservices.
+CodeForge is a research prototype for exploring how a monolithic codebase might be split into services. It parses source files into a code graph, groups related code, and presents candidate boundaries and risk annotations in an interactive React dashboard.
 
-## What It Does
+## Run locally
 
-CodeForge analyzes your codebase and provides intelligent recommendations for decomposing monoliths into microservices by:
+Use Python 3.10, Node.js 20.19 or newer, and Git. In one terminal, start the FastAPI API from the repository root:
 
-- **Multi-Language Code Parsing** - Supports Python, JavaScript, TypeScript, Java, Go
-- **AI-Powered Analysis** - Uses AWS Bedrock Claude models to understand code relationships
-- **Interactive Visualization** - Shows code dependencies and suggested service boundaries
-- **Risk Assessment** - Identifies potential failure points and complexity hotspots
-- **Comprehensive Reports** - Provides actionable migration recommendations
-
-## Quick Start
-
-### 1. Start Backend
-```bash
+```sh
 cd backend
-pip install -r requirements.txt
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
+python -m pip install -r requirements.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-### 2. Start Frontend
-```bash
+Start the dashboard in a second terminal:
+
+```sh
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-- Frontend: http://localhost:5173
-- Backend: http://localhost:8000
-- API Docs: http://localhost:8000/docs
+Open the URL printed by Vite. Submit a small source archive or a Git repository URL you trust. API documentation is available at [localhost:8000/docs](http://localhost:8000/docs).
 
-### Deploy to Railway
-[![Deploy on Railway](https://railway.app/button.svg)](https://railway.app/template/codeforge)
+The local API accepts source archives and repository URLs. Keep it on a trusted machine.
 
-See [RAILWAY_DEPLOY.md](./RAILWAY_DEPLOY.md) for detailed deployment instructions.
+## Analysis workflow
 
-### Other Deployment Options
-See [DEPLOY.md](./DEPLOY.md) for other deployment options (Render, Vercel, Netlify).
+1. Tree-sitter parses source files and the backend builds a graph of code entities.
+2. Optional AWS Bedrock analysis classifies nodes, adds relationships, and annotates risks.
+3. Graph features and clustering propose candidate groups. The dashboard lets you inspect nodes and related code.
 
-## Tech Stack
+To enable Bedrock, start the backend with `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, and the Bedrock model IDs in `MODEL_MAPPER`, `MODEL_LINKER`, and `MODEL_SENTINEL`. With AWS credentials absent, the orchestrator skips that stage. Bedrock can receive portions of submitted source and incur usage costs.
 
-**Frontend:**
-- React 18 + Vite
-- Sigma.js (Graph visualization)
-- Tailwind CSS
-- Zustand (State management)
+Review proposed boundaries against the application’s runtime dependencies, data ownership, and deployment requirements. The prototype provides candidates for that review.
 
-**Backend:**
-- Python + FastAPI
-- AWS Bedrock (Claude models)
-- NetworkX (Graph analysis)
-- Tree-sitter (Code parsing)
-
-## Project Structure
-
-```
-├── frontend/          # React frontend
-├── backend/           # Python FastAPI backend
-├── ARCHITECTURE.md    # System architecture
-├── COST_ANALYSIS.md   # AWS cost breakdown
-├── QUICK_START.md     # Getting started guide
-└── DEPLOY.md          # Deployment instructions
-```
-
-## License
-
-MIT License
+See [system architecture](ARCHITECTURE.md) and [Bedrock cost estimates](COST_ANALYSIS.md).
